@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Redernos - Free Minecraft Server Hosting</title>
+    <style>
+        :root { --blue: #2c3e50; --white: #ecf0f1; --accent: #e74c3c; }
+        body { margin: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: #bdc3c7; display: flex; height: 100vh; }
+        
+        /* Sidebar */
+        .sidebar { width: 250px; background: var(--blue); color: white; display: flex; flex-direction: column; padding: 20px; }
+        .logo { font-size: 24px; font-weight: bold; margin-bottom: 40px; color: var(--accent); }
+        .menu-item { padding: 10px; cursor: pointer; border-radius: 5px; margin-bottom: 5px; }
+        .menu-item:hover { background: rgba(255,255,255,0.1); }
+        
+        /* Main */
+        .main { flex: 1; padding: 40px; background: white; overflow-y: auto; }
+        .card { background: #f8f9fa; border: 1px solid #ddd; padding: 20px; border-radius: 8px; margin-bottom: 20px; box-shadow: 0 2px 5px rgba(0,0,0,0.05); }
+        .btn { padding: 10px 20px; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; color: white; }
+        .btn-create { background: #27ae60; }
+        .btn-start { background: #27ae60; width: 100%; font-size: 18px; }
+        .btn-stop { background: #c0392b; width: 100%; font-size: 18px; display: none; }
+        
+        .status-badge { display: inline-block; padding: 5px 10px; border-radius: 15px; font-size: 12px; font-weight: bold; color: white; background: #7f8c8d; }
+        .status-online { background: #27ae60; }
+        
+        #console-output { background: #000; color: #0f0; font-family: monospace; height: 150px; overflow-y: scroll; padding: 10px; border-radius: 4px; margin-top: 10px; }
+    </style>
+</head>
+<body>
+
+<div class="sidebar">
+    <div class="logo">Redernos</div>
+    <div class="menu-item">Сервер</div>
+    <div class="menu-item">Настройки</div>
+    <div class="menu-item">Консоль</div>
+    <div class="menu-item">Игроки</div>
+</div>
+
+<div class="main">
+    <h1>Панель управления</h1>
+    
+    <div id="create-panel" class="card">
+        <h3>Добро пожаловать в Redernos</h3>
+        <p>У вас еще нет сервера.</p>
+        <button class="btn btn-create" onclick="createServer()">Создать сервер</button>
+    </div>
+
+    <div id="server-panel" class="card" style="display: none;">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+            <h2 id="server-ip">...</h2>
+            <span id="server-status" class="status-badge">ОФФЛАЙН</span>
+        </div>
+        <hr>
+        <button id="btn-start" class="btn btn-start" onclick="startServer()">ЗАПУСТИТЬ</button>
+        <button id="btn-stop" class="btn btn-stop" onclick="stopServer()">ОСТАНОВИТЬ</button>
+        
+        <div style="margin-top: 20px;">
+            <h4>Консоль</h4>
+            <div id="console-output">Logs waiting...</div>
+        </div>
+    </div>
+</div>
+
+<script>
+    // Имитация базы данных
+    const LS_KEY = 'redcraft_servers';
+
+    function init() {
+        const serverData = JSON.parse(localStorage.getItem(LS_KEY));
+        if (serverData) {
+            showServerPanel(serverData);
+        }
+    }
+
+    function createServer() {
+        const ip = 'redcraft.me:' + Math.floor(Math.random() * 9000 + 1000);
+        const serverData = {
+            ip: ip,
+            name: 'Мой Сервер',
+            status: 'offline',
+            motd: 'Welcome to RedCraft!'
+        };
+        localStorage.setItem(LS_KEY, JSON.stringify(serverData));
+        showServerPanel(serverData);
+        log("Сервер успешно создан.");
+    }
+
+    function showServerPanel(data) {
+        document.getElementById('create-panel').style.display = 'none';
+        document.getElementById('server-panel').style.display = 'block';
+        document.getElementById('server-ip').innerText = data.ip;
+    }
+
+    function startServer() {
+        const btnStart = document.getElementById('btn-start');
+        btnStart.disabled = true;
+        btnStart.innerText = "В ОЧЕРЕДИ (3с)...";
+        
+        log("Запрос на запуск...");
+        
+        setTimeout(() => {
+            btnStart.innerText = "ЗАГРУЗКА...";
+            log("Генерация спавна...");
+            
+            setTimeout(() => {
+                document.getElementById('server-status').innerText = "ОНЛАЙН";
+                document.getElementById('server-status').classList.add('status-online');
+                document.getElementById('btn-start').style.display = 'none';
+                document.getElementById('btn-stop').style.display = 'block';
+                
+                // Обновляем статус в LocalStorage, чтобы игра видела
+                const data = JSON.parse(localStorage.getItem(LS_KEY));
+                data.status = 'online';
+                localStorage.setItem(LS_KEY, JSON.stringify(data));
+                
+                log("Сервер запущен на порту " + data.ip.split(':')[1]);
+            }, 2000);
+        }, 3000);
+    }
+
+    function stopServer() {
+        document.getElementById('server-status').innerText = "ОФФЛАЙН";
+        document.getElementById('server-status').classList.remove('status-online');
+        document.getElementById('btn-start').style.display = 'block';
+        document.getElementById('btn-stop').style.display = 'none';
+        document.getElementById('btn-start').disabled = false;
+        document.getElementById('btn-start').innerText = "ЗАПУСТИТЬ";
+        
+        const data = JSON.parse(localStorage.getItem(LS_KEY));
+        data.status = 'offline';
+        localStorage.setItem(LS_KEY, JSON.stringify(data));
+        log("Сервер остановлен.");
+    }
+
+    function log(text) {
+        const consoleDiv = document.getElementById('console-output');
+        const time = new Date().toLocaleTimeString();
+        consoleDiv.innerHTML += `<div>[${time}] [INFO]: ${text}</div>`;
+        consoleDiv.scrollTop = consoleDiv.scrollHeight;
+    }
+
+    init();
+</script>
+</body>
+</html>
