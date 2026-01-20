@@ -1,0 +1,463 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>RedCraft</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=VT323&display=swap');
+        
+        body { margin: 0; overflow: hidden; font-family: 'VT323', monospace; user-select: none; background: #000; }
+        
+        /* UI Common */
+        .screen { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 10; background: rgba(0,0,0,0.85); color: white; }
+        .hidden { display: none !important; }
+        
+        /* Background for menu */
+        #menu-bg { position: absolute; top:0; left:0; width:100%; height:100%; background: url('https://www.minecraft.net/content/dam/games/minecraft/key-art/Minecraft-xbox-one-edition-key-art.jpg') center/cover; filter: blur(4px); z-index: 1; }
+
+        /* Buttons */
+        .mc-btn { 
+            width: 350px; padding: 12px; margin: 8px; background: #7f8c8d; 
+            border: 2px solid #fff; border-bottom: 2px solid #555; border-right: 2px solid #555;
+            color: #fff; text-shadow: 2px 2px #000; font-size: 24px; cursor: pointer; text-align: center;
+            position: relative; z-index: 2;
+        }
+        .mc-btn:hover { background: #95a5a6; border-color: #ffffa0; }
+        .mc-btn:active { transform: translateY(2px); }
+        .mc-btn.disabled { opacity: 0.5; cursor: not-allowed; }
+
+        /* Inputs */
+        .mc-input {
+            width: 330px; padding: 10px; margin: 10px; background: #000; border: 1px solid #777; color: white; font-family: inherit; font-size: 20px;
+        }
+
+        /* Server List */
+        #server-list-container { width: 600px; height: 300px; overflow-y: auto; background: rgba(0,0,0,0.5); border: 1px solid #fff; margin-bottom: 20px; }
+        .server-item { padding: 10px; border-bottom: 1px solid #555; display: flex; justify-content: space-between; cursor: pointer; }
+        .server-item:hover { background: rgba(255,255,255,0.1); }
+        .ping-icon { color: #2ecc71; }
+        
+        /* HUD */
+        #crosshair { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); color: rgba(255,255,255,0.8); font-size: 30px; pointer-events: none; z-index: 5; }
+        #hotbar { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); display: flex; gap: 4px; pointer-events: none; z-index: 5; }
+        .slot { width: 40px; height: 40px; border: 2px solid #888; background: rgba(0,0,0,0.4); }
+        .slot.active { border-color: white; transform: scale(1.1); }
+        
+        /* Settings Range */
+        .setting-row { display: flex; justify-content: space-between; width: 400px; margin: 10px; font-size: 22px; }
+        input[type=range] { width: 200px; }
+    </style>
+</head>
+<body>
+
+<div id="game-container"></div>
+
+<div id="ui-layer">
+    <div id="crosshair">+</div>
+    <div id="hotbar">
+        <div class="slot active" style="background:#27ae60"></div>
+        <div class="slot" style="background:#7f8c8d"></div>
+        <div class="slot" style="background:#d35400"></div>
+        <div class="slot" style="background:#8e44ad"></div>
+    </div>
+</div>
+
+<div id="menu-bg"></div>
+
+<div id="main-menu" class="screen">
+    <h1 style="font-size: 80px; text-shadow: 4px 4px #000; margin-bottom: 20px;">RedCraft</h1>
+    <div class="mc-btn" onclick="startGame('single')">Одиночная игра</div>
+    <div class="mc-btn" onclick="openMultiplayer()">Сетевая игра</div>
+    <div class="mc-btn" onclick="openSettings()">Настройки</div>
+</div>
+
+<div id="multiplayer-screen" class="screen hidden">
+    <h2>Поиск серверов</h2>
+    <div id="server-list-container">
+        </div>
+    <div style="display:flex;">
+        <div class="mc-btn" onclick="promptAddServer()">Добавить по IP</div>
+        <div class="mc-btn" onclick="showScreen('main-menu')">Назад</div>
+    </div>
+</div>
+
+<div id="add-server-screen" class="screen hidden" style="background: rgba(0,0,0,0.95);">
+    <h2>Добавить Сервер</h2>
+    <label>Адрес сервера (из Redernos):</label>
+    <input type="text" id="ip-input" class="mc-input" placeholder="например: srv123.redcraft.me">
+    <div class="mc-btn" onclick="addServerByIp()">Готово</div>
+    <div class="mc-btn" onclick="openMultiplayer()">Отмена</div>
+</div>
+
+<div id="settings-screen" class="screen hidden">
+    <h2>Настройки</h2>
+    <div class="setting-row">
+        <span>Поле зрения (FOV)</span>
+        <input type="range" min="60" max="110" value="75" onchange="updateSettings(this, 'fov')">
+    </div>
+    <div class="setting-row">
+        <span>Дальность прорисовки</span>
+        <input type="range" min="2" max="8" value="4">
+    </div>
+    <div class="mc-btn" onclick="showScreen('main-menu')">Готово</div>
+</div>
+
+<script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+    }
+  }
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
+
+// --- CONSTANTS ---
+const CHUNK_SIZE = 32;
+const BLOCK_SIZE = 1;
+const PLAYER_HEIGHT = 1.6; // Высота глаз
+const PLAYER_WIDTH = 0.6;  // Толщина для коллизии
+const SPEED = 15.0;        // Увеличена скорость
+const GRAVITY = 35.0;
+const JUMP_FORCE = 12.0;
+
+// --- STATE ---
+let camera, scene, renderer, controls;
+let blocks = {}; // Sparse object "x,y,z" -> typeId
+let velocity = new THREE.Vector3();
+let direction = new THREE.Vector3();
+let moveForward = false, moveBackward = false, moveLeft = false, moveRight = false;
+let canJump = false;
+let prevTime = performance.now();
+let savedServers = JSON.parse(localStorage.getItem('redcraft_player_servers') || '[]');
+
+// --- UTILS ---
+function getBlock(x, y, z) {
+    return blocks[`${x},${y},${z}`] || 0;
+}
+
+function setBlock(x, y, z, type) {
+    blocks[`${x},${y},${z}`] = type;
+}
+
+// --- TEXTURES (Procedural) ---
+function createTexture(color) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 64; canvas.height = 64;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = color; ctx.fillRect(0,0,64,64);
+    ctx.fillStyle = 'rgba(0,0,0,0.1)'; ctx.strokeRect(0,0,64,64); // border
+    // Noise
+    for(let i=0; i<100; i++) {
+        ctx.fillStyle = `rgba(255,255,255,0.1)`;
+        ctx.fillRect(Math.random()*64, Math.random()*64, 2, 2);
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.magFilter = THREE.NearestFilter;
+    return tex;
+}
+
+const materials = [
+    null,
+    new THREE.MeshLambertMaterial({ map: createTexture('#27ae60') }), // Grass
+    new THREE.MeshLambertMaterial({ map: createTexture('#7f8c8d') }), // Stone
+    new THREE.MeshLambertMaterial({ map: createTexture('#8e44ad') })  // Bedrock
+];
+
+// --- ENGINE ---
+function init() {
+    scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x87CEEB);
+    scene.fog = new THREE.Fog(0x87CEEB, 10, 50);
+
+    camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+    
+    renderer = new THREE.WebGLRenderer({ antialias: false });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    document.getElementById('game-container').appendChild(renderer.domElement);
+
+    // Lights
+    const amb = new THREE.AmbientLight(0xffffff, 0.7);
+    scene.add(amb);
+    const dir = new THREE.DirectionalLight(0xffffff, 0.6);
+    dir.position.set(50, 100, 50);
+    scene.add(dir);
+
+    controls = new PointerLockControls(camera, document.body);
+    
+    // Events
+    controls.addEventListener('lock', () => { 
+        document.getElementById('menu-bg').style.display = 'none';
+        document.getElementById('main-menu').classList.add('hidden');
+    });
+    controls.addEventListener('unlock', () => { 
+        document.getElementById('menu-bg').style.display = 'block';
+        document.getElementById('main-menu').classList.remove('hidden');
+    });
+
+    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('keyup', onKeyUp);
+    
+    window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+}
+
+function generateWorld() {
+    // Clear
+    blocks = {};
+    scene.children.forEach(c => { if(c.isInstancedMesh) scene.remove(c); });
+
+    // Generate Chunks
+    const geometry = new THREE.BoxGeometry(1,1,1);
+    const count = CHUNK_SIZE * CHUNK_SIZE * 5; // approx
+    
+    // Simple Flat World with noise
+    for(let x=0; x<CHUNK_SIZE; x++) {
+        for(let z=0; z<CHUNK_SIZE; z++) {
+            let h = Math.floor(Math.sin(x/4)*2 + Math.cos(z/4)*2 + 6);
+            for(let y=0; y<=h; y++) {
+                let type = (y===h) ? 1 : 2;
+                if(y===0) type = 3; // Bedrock
+                setBlock(x,y,z, type);
+            }
+        }
+    }
+
+    // Meshing (Visuals)
+    materials.forEach((mat, id) => {
+        if(!mat) return;
+        const mesh = new THREE.InstancedMesh(geometry, mat, 4000);
+        let idx = 0;
+        const dummy = new THREE.Object3D();
+        
+        for(let key in blocks) {
+            if(blocks[key] === id) {
+                const [x,y,z] = key.split(',').map(Number);
+                dummy.position.set(x,y,z);
+                dummy.updateMatrix();
+                mesh.setMatrixAt(idx++, dummy.matrix);
+            }
+        }
+        mesh.count = idx;
+        scene.add(mesh);
+    });
+
+    // Spawn Player
+    controls.getObject().position.set(16, 20, 16); // High in air
+}
+
+// --- PHYSICS (AABB Collision) ---
+function checkCollision(pos) {
+    const x = Math.round(pos.x);
+    const y = Math.round(pos.y - (PLAYER_HEIGHT/2)); // Feet check
+    const z = Math.round(pos.z);
+    
+    // Check Feet
+    if (getBlock(x, y, z) !== 0) return true;
+    // Check Head
+    if (getBlock(x, y+1, z) !== 0) return true;
+    
+    return false;
+}
+
+// A better collision checker for movement
+function collide(pos) {
+    // Convert float position to nearest block check
+    // Simple logic: treat player as a point for wall checks, but check offset
+    const width = PLAYER_WIDTH / 2;
+    
+    // Check 4 corners at feet level + 4 corners at head level
+    const checks = [
+        [pos.x + width, pos.y, pos.z + width],
+        [pos.x - width, pos.y, pos.z + width],
+        [pos.x + width, pos.y, pos.z - width],
+        [pos.x - width, pos.y, pos.z - width],
+        [pos.x + width, pos.y + 1, pos.z + width], // Head
+        [pos.x - width, pos.y + 1, pos.z + width]
+    ];
+
+    for (let p of checks) {
+        if (getBlock(Math.round(p[0]), Math.floor(p[1]), Math.round(p[2])) !== 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function animate() {
+    requestAnimationFrame(animate);
+
+    const time = performance.now();
+    const delta = (time - prevTime) / 1000;
+    prevTime = time;
+
+    if (controls.isLocked) {
+        // Friction
+        velocity.x -= velocity.x * 10.0 * delta;
+        velocity.z -= velocity.z * 10.0 * delta;
+        velocity.y -= GRAVITY * delta;
+
+        // Input Direction
+        direction.z = Number(moveForward) - Number(moveBackward);
+        direction.x = Number(moveRight) - Number(moveLeft);
+        direction.normalize();
+
+        if (moveForward || moveBackward) velocity.z -= direction.z * SPEED * delta;
+        if (moveLeft || moveRight) velocity.x -= direction.x * SPEED * delta;
+
+        // Apply Movement with Collision Logic (Axis Separated)
+        const obj = controls.getObject();
+        
+        // 1. Move X
+        obj.position.x -= velocity.x * delta;
+        if (collide(obj.position)) {
+            obj.position.x += velocity.x * delta; // Undo
+            velocity.x = 0;
+        }
+
+        // 2. Move Z
+        obj.position.z -= velocity.z * delta;
+        if (collide(obj.position)) {
+            obj.position.z += velocity.z * delta; // Undo
+            velocity.z = 0;
+        }
+
+        // 3. Move Y
+        obj.position.y += velocity.y * delta;
+        if (collide(obj.position)) {
+            obj.position.y -= velocity.y * delta; // Undo
+            if (velocity.y < 0) canJump = true; // Hit ground
+            velocity.y = 0;
+        }
+    }
+    
+    renderer.render(scene, camera);
+}
+
+// --- INPUTS ---
+function onKeyDown(event) {
+    switch (event.code) {
+        case 'KeyW': moveForward = true; break;
+        case 'KeyA': moveLeft = true; break;
+        case 'KeyS': moveBackward = true; break;
+        case 'KeyD': moveRight = true; break;
+        case 'Space': if (canJump) { velocity.y += JUMP_FORCE; canJump = false; } break;
+    }
+}
+function onKeyUp(event) {
+    switch (event.code) {
+        case 'KeyW': moveForward = false; break;
+        case 'KeyA': moveLeft = false; break;
+        case 'KeyS': moveBackward = false; break;
+        case 'KeyD': moveRight = false; break;
+    }
+}
+
+// --- UI LOGIC ---
+
+// Global accessible functions
+window.showScreen = (id) => {
+    document.querySelectorAll('.screen').forEach(s => s.classList.add('hidden'));
+    document.getElementById(id).classList.remove('hidden');
+};
+
+window.startGame = (mode) => {
+    generateWorld();
+    window.showScreen('game-container'); // Hide all UI
+    document.getElementById('menu-bg').style.display = 'none';
+    controls.lock();
+    if (mode === 'multi') {
+        alert("Подключение к серверу... (Симуляция)");
+    }
+};
+
+window.openSettings = () => {
+    window.showScreen('settings-screen');
+};
+
+window.updateSettings = (el, type) => {
+    if(type === 'fov') {
+        camera.fov = Number(el.value);
+        camera.updateProjectionMatrix();
+    }
+};
+
+window.openMultiplayer = () => {
+    window.showScreen('multiplayer-screen');
+    renderServerList();
+};
+
+window.renderServerList = () => {
+    const list = document.getElementById('server-list-container');
+    list.innerHTML = '';
+    
+    // Check Internet (Redernos DB)
+    const hostingDB = JSON.parse(localStorage.getItem('redcraft_hosting_db') || '{}');
+
+    if (savedServers.length === 0) {
+        list.innerHTML = '<div style="padding:20px; color:#aaa; text-align:center">Нет доступных серверов.<br>Добавьте их по IP из Redernos.</div>';
+        return;
+    }
+
+    savedServers.forEach(serverIp => {
+        const liveData = hostingDB[serverIp];
+        // Если сервера нет в Redernos, он "мертв"
+        const name = liveData ? liveData.name : "Unknown Server";
+        const status = liveData && liveData.status === 'online' ? "ONLINE" : "OFFLINE";
+        const color = status === "ONLINE" ? "green" : "red";
+        
+        const div = document.createElement('div');
+        div.className = 'server-item';
+        div.innerHTML = `
+            <div>
+                <div style="font-weight:bold">${name}</div>
+                <div style="color:#aaa; font-size:14px">${serverIp}</div>
+            </div>
+            <div style="color:${color}; font-weight:bold">${status}</div>
+        `;
+        div.onclick = () => {
+            if(status === "ONLINE") startGame('multi');
+            else alert("Сервер выключен!");
+        };
+        list.appendChild(div);
+    });
+};
+
+window.promptAddServer = () => {
+    window.showScreen('add-server-screen');
+};
+
+window.addServerByIp = () => {
+    const ip = document.getElementById('ip-input').value.trim();
+    if(!ip) return;
+
+    // Simulate DNS lookup
+    const hostingDB = JSON.parse(localStorage.getItem('redcraft_hosting_db') || '{}');
+    
+    if (hostingDB[ip]) {
+        if (!savedServers.includes(ip)) {
+            savedServers.push(ip);
+            localStorage.setItem('redcraft_player_servers', JSON.stringify(savedServers));
+            alert("Сервер добавлен!");
+            openMultiplayer();
+        } else {
+            alert("Этот сервер уже есть в списке.");
+        }
+    } else {
+        alert("Не удалось найти сервер с таким IP. Проверьте Redernos.");
+    }
+};
+
+// Start
+init();
+animate();
+</script>
+</body>
+</html>
